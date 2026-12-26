@@ -22,8 +22,9 @@ setup(
             'pytest',
         ],
     },
-    entry_points={
+        entry_points={
         'console_scripts': [
+            'brain_node = omniquad_brain.brain_node:main',
         ],
     },
 )
