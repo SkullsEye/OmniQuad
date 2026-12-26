@@ -49,6 +49,8 @@ class Brain(Node):
         self.skills = ActionClient(self, ExecuteSkill, p("skill_action", "/omniquad/execute_skill"),
                                    callback_group=cb)
         self.busy = threading.Lock()
+        self.confirm_event, self.confirm_answer, self.awaiting_confirm = threading.Event(), "", False
+        self.pending_cmd = None
         self.get_logger().info("brain ready")
 
     def on_image(self, m):  self.frame = self.bridge.imgmsg_to_cv2(m, "bgr8")
@@ -61,6 +63,14 @@ class Brain(Node):
             self.get_logger().info(f"SAY: {text}")
 
     def on_command(self, m):
+        if self.awaiting_confirm:                 # this message answers "Shall I go?"
+            self.confirm_answer = m.data
+            self.confirm_event.set()
+            return
+        words = {w.strip(".,!?") for w in m.data.lower().split()}
+        if words and words <= (self.YES_WORDS | self.NO_WORDS):   # a late yes/no with nothing to confirm
+            self.say("There is nothing to confirm right now. Please give the command again.")
+            return
         if not self.busy.acquire(blocking=False):
             self.say("I'm busy. Say stop to cancel.")
             return
@@ -80,12 +90,17 @@ class Brain(Node):
     def handle_command(self, text):
         try:
             prompt = f"Command: \"{text}\""
-            for _ in range(MAX_REPLANS):
+            for attempt in range(MAX_REPLANS):
                 plan, err = self.plan_for(prompt)
                 if plan is None:
                     self.say("Sorry, I didn't understand that.")
                     return
-                if not any(s.skill == "say" for s in plan.plan):
+                if attempt == 0 and any(s.skill in ("go_to", "patrol") for s in plan.plan):
+                    self.say(f"{plan.say} Shall I go? Say yes or no.".strip())
+                    if not self.wait_for_yes(timeout=30):
+                        self.say("Okay, cancelled.")
+                        return
+                elif not any(s.skill == "say" for s in plan.plan):
                     self.say(plan.say)
                 failed = None
                 for step in plan.plan:
@@ -102,6 +117,25 @@ class Brain(Node):
             self.say("Something went wrong.")
         finally:
             self.busy.release()
+            nxt, self.pending_cmd = self.pending_cmd, None
+            if nxt and self.busy.acquire(blocking=False):
+                threading.Thread(target=self.handle_command, args=(nxt,), daemon=True).start()
+
+    YES_WORDS = {"yes", "yeah", "yep", "ok", "okay", "go", "sure", "haan", "han", "ha", "ji"}
+    NO_WORDS = {"no", "nope", "nah", "cancel", "stop", "nahi", "na", "dont", "don't"}
+
+    def wait_for_yes(self, timeout=30):
+        self.confirm_answer = ""
+        self.confirm_event.clear()
+        self.awaiting_confirm = True
+        got = self.confirm_event.wait(timeout)
+        self.awaiting_confirm = False
+        words = {w.strip(".,!?") for w in self.confirm_answer.lower().split()}
+        ok = got and bool(words & self.YES_WORDS)
+        if got and not ok and not (words & self.NO_WORDS):
+            self.pending_cmd = self.confirm_answer      # not a yes/no: run it as a new command
+        self.log_pub.publish(String(data=json.dumps({"confirm": self.confirm_answer, "accepted": ok})))
+        return ok
 
     def run_step(self, skill, args):
         if skill == "say":
