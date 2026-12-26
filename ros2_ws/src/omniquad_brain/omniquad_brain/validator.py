@@ -33,6 +33,13 @@ def validate(raw, places, routes):
     """Returns (plan, None) if valid, or (None, error_text)."""
     if isinstance(raw, dict) and "skill" in raw:          # single step without "plan" wrapper
         raw = {"plan": [raw], "say": raw.get("say", "")}
+    if isinstance(raw, dict):
+        if not raw.get("plan") and raw.get("say"):          # talk-only reply with an empty plan
+            raw = {"plan": [{"skill": "say", "args": {"text": str(raw["say"])}}], "say": ""}
+        raw["say"] = str(raw.get("say") or "")[:200]        # trim over-long speech instead of failing
+        for st in raw.get("plan") or []:
+            if isinstance(st, dict) and st.get("skill") == "say" and isinstance(st.get("args"), dict):
+                st["args"]["text"] = str(st["args"].get("text", ""))[:200]
     try:
         plan = Plan(**raw)
         for s in plan.plan:
@@ -45,4 +52,4 @@ def validate(raw, places, routes):
                 return None, f"unknown route '{s.args['route']}'"
         return plan, None
     except (ValidationError, TypeError) as e:
-        return None, str(e).splitlines()[0]
+        return None, " / ".join(str(e).splitlines()[:3])   # say which field was wrong

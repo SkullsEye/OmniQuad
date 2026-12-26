@@ -28,8 +28,13 @@ print(f"Model {model}: {len(rows)} commands\n")
 for r in rows:
     img = cv2.imread(str(TESTS / "images" / r["image"])) if r["image"] else None
     try:
-        raw, secs = vlm.ask(system, f'Robot status: mode=wheels\nCommand: "{r["command"]}"', img)
+        user = f'Robot status: mode=wheels\nCommand: "{r["command"]}"'
+        raw, secs = vlm.ask(system, user, img)
         plan, err = validate(raw, places, routes)
+        if err:                                   # one retry with the error, same as brain_node
+            raw, s2 = vlm.ask(system, f"{user}\nYour last reply was invalid: {err}. Reply again.", img)
+            secs += s2
+            plan, err = validate(raw, places, routes)
     except Exception as e:
         plan, err, secs, raw = None, str(e), 0, None
     got_skill = plan.plan[0].skill if plan else "INVALID"
@@ -50,6 +55,8 @@ for r in rows:
                 "correct": ok, "seconds": round(secs, 2), "error": err or "", "raw": str(raw)[:300]})
     print(f"{r['id']:>3} {'OK ' if ok else 'BAD'} {r['category']:7} {r['command'][:38]:38} "
           f"-> {got_skill} {got_args}   (want {r['expected_skill']} {r['expected_arg']})  {secs:.1f}s")
+    if err:
+        print(f"      error: {str(err)[:120]}  | raw: {str(raw)[:160]}")
 
 (TESTS / "results").mkdir(exist_ok=True)
 stamp = time.strftime("%Y%m%d_%H%M")
