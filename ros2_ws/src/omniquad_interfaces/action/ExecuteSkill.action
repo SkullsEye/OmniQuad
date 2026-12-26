@@ -1,0 +1,12 @@
+# Goal
+string skill          # e.g. "walk", "turn", "set_mode", "go_to"
+string args_json      # e.g. {"distance_m": 1.0, "direction": "forward"}
+---
+# Result
+bool success
+string reason         # "ok", "fell", "stuck", "blocked", "estop", "invalid_args"
+string result_json    # extra data, e.g. {"found": true, "bearing_deg": 30}
+---
+# Feedback
+string state          # "running", "switching_mode", ...
+float32 progress      # 0.0 to 1.0
